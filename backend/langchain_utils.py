@@ -20,6 +20,7 @@ from db_utils import (
 from neo4j_utils import neo4j_db
 from typing import Dict, List, Any, Optional
 import re
+from nlp_utils import clasificador_nlp
 
 class ProcesadorIntenciones:
     """Procesador de intenciones MEJORADO"""
@@ -48,19 +49,26 @@ class ProcesadorIntenciones:
             ],
             "consultar_problema": [
                 r"(problema|error|falla|incidente|dificultad)",
-                r"(no funciona|no anda|est[aá] mal)",
+                r"(no funciona|no anda|est[aá] mal)", 
                 r"(temperatura|ph|tiempo).*(alto|bajo|fuera|mal)",
                 r"ayuda.*(temperatura|ph|fermentación|proceso)",
                 r"qu[eé].*hacer.*(problema|error)",
-                r"tengo.*problema",
-                r"necesito.*ayuda"
+                r"tengo.*problema", 
+                r"necesito.*ayuda",
+                r".*demasiado.*(alto|bajo)",  # 🆕 NUEVO: "demasiado alto/bajo"
+                r".*fuera de rango",  # 🆕 NUEVO: "fuera de rango"
+                r"^(temperatura|ph).*(alta|bajo|alto|baja)",  # 🆕 NUEVO: "temperatura alta"
+                r".*fermentación.*(alta|baja)"  # 🆕 NUEVO: "fermentación alta"
             ],
             "consultar_procedimiento": [
                 r"(c[oó]mo|procedimiento|paso a paso|instrucciones)",
                 r"(qu[eé]|qu[eé] hacer).*sigue",
                 r"explic[aá].*(etapa|paso|proceso)",
                 r"buenas.*pr[aá]cticas",
-                r"par[aá]metros.*etapa"
+                r"par[aá]metros.*etapa",
+                r"^procedimiento\s+\w+$",
+                r"^c[oó]mo.*\w+$",
+                r"instrucciones.*\w+" 
             ],
             "saludo": [
                 r"hola|buenos|buenas|hey|hi",
@@ -71,10 +79,14 @@ class ProcesadorIntenciones:
                 r"gracias|thank you"
             ],
             "registrar_dato": [
-                r"registrar|ingresar|cargar|anotar",
-                r"ph|temperatura|tiempo|cantidad|iniciador",
-                r"\d+[,.]?\d*\s*(ph|°c|horas|minutos|kg|g|unidades)"
-]
+                r"^(registrar|ingresar|cargar|anotar)\s+",  
+                r"^\d+[,.]?\d*\s*(ph|°c|horas|minutos|kg|g|unidades)$",
+                r"^(ph|temperatura|tiempo|cantidad|iniciador)\s+\d+"
+            ],
+            "consultar_etapa_especifica": [
+                r"^(pesado|limpieza|remojo|partido|separaci[oó]n|cascara|cocci[oó]n|inoculaci[oó]n|fermentaci[oó]n|congelaci[oó]n|envasado)$",
+                r"^(pesado y limpieza|remojo y fermentaci[oó]n|l[áa]ctica|partido y separaci[oó]n|cocci[oó]n|inoculaci[oó]n|fermentaci[oó]n s[oó]lida|congelaci[oó]n|envasado al vac[ií]o)$"
+            ]
         }
     
     def detectar_intencion(self, mensaje: str) -> Dict[str, Any]:
@@ -340,6 +352,8 @@ class GeneradorRespuestas:
             return self._procesar_nuevo_lote(intencion["detalles"])
         elif intencion["intencion"] == "avanzar_etapa":
             return self._procesar_avanzar_etapa(intencion["detalles"])
+        elif intencion["intencion"] == "consultar_etapa_especifica":
+            return self._procesar_etapa_especifica(intencion["detalles"])
         elif intencion["intencion"] == "consultar_problema":
             return self._procesar_problema(intencion["detalles"])
         elif intencion["intencion"] == "consultar_procedimiento":
@@ -368,6 +382,114 @@ class GeneradorRespuestas:
                 return f"¡Hola! 👋 Veo que tenés el **Lote {estado_actual['Codigo_Lote']}** en **{estado_actual['Nombre_Etapa']}**. ¿Necesitás ayuda con algo específico?"
             else:
                 return "¡Hola! 👋 No hay lotes activos en este momento. ¿Querés crear uno nuevo o necesitás ayuda con otra cosa?"
+    
+    def _procesar_problema(self, detalles: Dict) -> str:
+        """Procesar consulta de problema - CON NLP INTEGRADO"""
+        descripcion = detalles["descripcion"]
+        tipo_problema = detalles.get("tipo_problema", "general")
+        urgencia = detalles.get("urgencia", "media")
+        
+        print(f"🔍 Procesando problema: '{descripcion}' (tipo: {tipo_problema}, urgencia: {urgencia})")
+        
+        # 🆕 CLASIFICACIÓN NLP AUTOMÁTICA
+        try:
+            from nlp_utils import clasificador_nlp
+            clasificacion = clasificador_nlp.clasificar_problema(descripcion)
+            
+            print(f"🎯 NLP: '{descripcion}' -> {clasificacion['clasificacion']} "
+                f"(confianza: {clasificacion['confianza']:.2f})")
+            
+            # Obtener recomendaciones automáticas
+            recomendaciones = clasificador_nlp.obtener_recomendaciones(
+                clasificacion["clasificacion"], 
+                tipo_problema
+            )
+            
+        except Exception as e:
+            print(f"⚠️ NLP no disponible: {e}")
+            # Fallback si NLP no está disponible
+            clasificacion = {
+                "clasificacion": "Alerta", 
+                "confianza": 0.7,
+                "probabilidades": {"Alerta": 0.7, "Crítico": 0.2, "Normal": 0.1}
+            }
+            recomendaciones = [
+                "🔍 Verificar parámetros del proceso",
+                "📊 Revisar equipos involucrados", 
+                "📝 Documentar observaciones"
+            ]
+        
+        # Obtener soluciones de Neo4j
+        soluciones_neo4j = []
+        try:
+            soluciones_neo4j = neo4j_db.obtener_solucion_problema(tipo_problema)
+            print(f"🔧 Soluciones Neo4j encontradas: {len(soluciones_neo4j)}")
+        except Exception as e:
+            print(f"⚠️ Error obteniendo soluciones Neo4j: {e}")
+        
+        # 🎯 CONSTRUIR RESPUESTA SEGÚN CLASIFICACIÓN
+        if clasificacion["clasificacion"] == "Crítico":
+            respuesta = f"🚨 **PROBLEMA CRÍTICO DETECTADO** 🚨\n\n"
+            respuesta += f"**Descripción:** {descripcion}\n"
+            respuesta += f"**Confianza del análisis:** {clasificacion['confianza']:.0%}\n\n"
+            
+        elif clasificacion["clasificacion"] == "Alerta":
+            respuesta = f"⚠️ **ALERTA DETECTADA** ⚠️\n\n"
+            respuesta += f"**Descripción:** {descripcion}\n" 
+            respuesta += f"**Confianza del análisis:** {clasificacion['confianza']:.0%}\n\n"
+            
+        else:  # Normal
+            respuesta = f"✅ **SITUACIÓN NORMAL** ✅\n\n"
+            respuesta += f"**Descripción:** {descripcion}\n\n"
+        
+        # 🆕 AGREGAR RECOMENDACIONES AUTOMÁTICAS
+        respuesta += "**📋 ACCIONES RECOMENDADAS:**\n"
+        for i, rec in enumerate(recomendaciones[:4], 1):  # Máximo 4 recomendaciones
+            respuesta += f"{i}. {rec}\n"
+        
+        # 🔧 AGREGAR SOLUCIONES ESPECÍFICAS DE NEO4J
+        if soluciones_neo4j and clasificacion["clasificacion"] != "Normal":
+            respuesta += f"\n**🔧 SOLUCIONES ESPECÍFICAS ({tipo_problema}):**\n"
+            for i, sol in enumerate(soluciones_neo4j[:3], 1):  # Máximo 3 soluciones
+                if sol.get('soluciones'):
+                    sol_texto = sol['soluciones'][0] if isinstance(sol['soluciones'], list) else sol['soluciones']
+                    respuesta += f"{i}. {sol_texto}\n"
+                elif sol.get('soluciones_inmediatas'):
+                    sol_texto = sol['soluciones_inmediatas'][0] if isinstance(sol['soluciones_inmediatas'], list) else sol['soluciones_inmediatas']
+                    respuesta += f"{i}. {sol_texto}\n"
+        
+        # 📊 AGREGAR INFORMACIÓN DE CLASIFICACIÓN
+        # 📊 AGREGAR INFORMACIÓN DE CLASIFICACIÓN CON EXPLICACIÓN
+        respuesta += f"\n**🔍 ANÁLISIS AUTOMÁTICO:** {clasificacion['clasificacion']}"
+        respuesta += f" | **Confianza:** {clasificacion['confianza']:.0%}"
+
+        # 🆕 EXPLICAR QUÉ SIGNIFICA LA CONFIANZA
+        if clasificacion['confianza'] < 0.6:
+            respuesta += f"\n   ⚠️ *Confianza baja - El modelo no está muy seguro*"
+        elif clasificacion['confianza'] < 0.8:
+            respuesta += f"\n   ✅ *Confianza media - Análisis probablemente correcto*"
+        else:
+            respuesta += f"\n   🎯 *Confianza alta - Análisis muy confiable*"
+        
+        # 🎯 SUGERIR PRÓXIMOS PASOS SEGÚN CRITICIDAD
+        if clasificacion["clasificacion"] == "Crítico":
+            respuesta += "\n\n**🆘 PRÓXIMOS PASOS CRÍTICOS:**"
+            respuesta += "\n1. 🛑 Detener proceso inmediatamente"
+            respuesta += "\n2. 📦 Aislar lote afectado" 
+            respuesta += "\n3. 📞 Notificar al supervisor"
+            respuesta += "\n4. 📋 Documentar incidente completo"
+        
+        elif clasificacion["clasificacion"] == "Alerta":
+            respuesta += "\n\n**📈 PRÓXIMOS PASOS:**"
+            respuesta += "\n1. 👀 Incrementar monitoreo"
+            respuesta += "\n2. ⚙️ Ajustar parámetros"
+            respuesta += "\n3. 📝 Registrar observaciones"
+            respuesta += "\n4. 🕐 Revisar en próximas 24h"
+        
+        # 💡 AGREGAR CONSEJO FINAL
+        respuesta += f"\n\n💡 **Tip:** Podés consultar 'procedimiento {tipo_problema}' para más detalles"
+        
+        return respuesta
     
     def _procesar_nuevo_lote(self, detalles: Dict) -> str:
         """Procesar creación de nuevo lote - VERSIÓN DEFINITIVAMENTE CORREGIDA"""
@@ -416,6 +538,28 @@ class GeneradorRespuestas:
             print(f"❌ ERROR en _procesar_nuevo_lote: {e}")
             return f"❌ Error técnico creando el lote: {str(e)}"
     
+    def _procesar_etapa_especifica(self, detalles: Dict) -> str:
+        """Procesar cuando el usuario menciona directamente una etapa"""
+        etapa_consulta = detalles.get("texto", "").strip()
+        
+        # Normalizar el nombre de la etapa
+        mapeo_etapas = {
+            "pesado": "Pesado y limpieza",
+            "limpieza": "Pesado y limpieza",
+            "remojo": "Remojo y fermentación láctica", 
+            "partido": "Partido y separación de cáscara",
+            "separacion": "Partido y separación de cáscara",
+            "cascara": "Partido y separación de cáscara",
+            "coccion": "Cocción",
+            "inoculacion": "Inoculación",
+            "fermentacion": "Fermentación sólida", 
+            "congelacion": "Congelación",
+            "envasado": "Envasado al vacío"
+        }
+        
+        etapa_normalizada = mapeo_etapas.get(etapa_consulta.lower(), etapa_consulta)
+        return self._procesar_procedimiento({"etapa_consulta": etapa_normalizada, "etapa_key": etapa_consulta.lower()})
+
     def _procesar_avanzar_etapa(self, detalles: Dict) -> str:
         """Procesar avance de etapa - VERSIÓN CON DATOS OBLIGATORIOS"""
         try:
@@ -640,16 +784,41 @@ class GeneradorRespuestas:
             traceback.print_exc()
             return f"❌ Ocurrió un error avanzando la etapa: {str(e)}"
 
-    
     def _procesar_procedimiento(self, detalles: Dict) -> str:
-        """Procesar consulta de procedimiento MEJORADO"""
-        etapa = detalles.get("etapa_consulta", "general")
+        """Procesar consulta de procedimiento - VERSIÓN MEJORADA CON TEMAS ESPECÍFICOS"""
+        etapa_consulta = detalles.get("etapa_consulta", "general")
+        etapa_key = detalles.get("etapa_key", "general")
         
-        if etapa != "general":
-            conocimiento = neo4j_db.obtener_conocimiento_etapa(etapa)
+        print(f"🔍 Buscando procedimiento para: '{etapa_consulta}' (key: {etapa_key})")
+        
+        # 🆕 DETECCIÓN MEJORADA DE TEMAS ESPECÍFICOS
+        temas_especificos = {
+            "temperatura": "Fermentación sólida",
+            "ph": "Remojo y fermentación láctica", 
+            "fermentacion": "Fermentación sólida",
+            "coccion": "Cocción",
+            "inoculacion": "Inoculación",
+            "congelacion": "Congelación",
+            "envasado": "Envasado al vacío",
+            "limpieza": "Pesado y limpieza",
+            "partido": "Partido y separación de cáscara",
+            "separacion": "Partido y separación de cáscara",  # 🆕 NUEVO
+            "cascara": "Partido y separación de cáscara",     # 🆕 NUEVO
+            "molino": "Partido y separación de cáscara",      # 🆕 NUEVO
+            "remojo": "Remojo y fermentación láctica",
+            "secado": "SecadoSuperficial"                     # 🆕 NUEVO
+        }
+        
+        # Si el usuario pregunta por un tema específico, redirigir a la etapa correspondiente
+        if etapa_key in temas_especificos:
+            etapa_consulta = temas_especificos[etapa_key]
+            print(f"🎯 Redirigiendo '{etapa_key}' -> '{etapa_consulta}'")
+        
+        if etapa_consulta != "general":
+            conocimiento = neo4j_db.obtener_conocimiento_etapa(etapa_consulta)
             
             if conocimiento and conocimiento.get('descripcion'):
-                respuesta = f"📖 **PROCEDIMIENTO: {etapa.upper()}**\n\n"
+                respuesta = f"📖 **PROCEDIMIENTO: {etapa_consulta.upper()}**\n\n"
                 respuesta += f"{conocimiento['descripcion']}\n\n"
                 
                 if conocimiento.get('buenas_practicas'):
@@ -660,21 +829,32 @@ class GeneradorRespuestas:
                 if conocimiento.get('parametros'):
                     respuesta += "\n**🎯 PARÁMETROS CRÍTICOS:**\n"
                     for param in conocimiento['parametros'][:3]:
-                        respuesta += f"• {param['parametro']}: {param['rango']} {param.get('unidad', '')}\n"
+                        crit_icon = "🔴" if param.get('criticidad') == 'critica' else "🟡" if param.get('criticidad') == 'alta' else "🔵"
+                        rango = param.get('rango', 'N/A')
+                        unidad = param.get('unidad', '')
+                        respuesta += f"• {crit_icon} **{param['parametro']}:** {rango} {unidad}\n"
+                
+                if conocimiento.get('duracion_estimada'):
+                    respuesta += f"\n**⏱️ Duración estimada:** {conocimiento['duracion_estimada']}\n"
+                
+                # 🆕 AGREGAR CONSEJO DE USO
+                respuesta += f"\n💡 **Para avanzar a esta etapa:** usa 'avanzar etapa' o el nombre específico"
                 
                 return respuesta
+            else:
+                return f"❌ No encontré información detallada para **{etapa_consulta}**\n\n💡 **Etapas disponibles:** Pesado, Remojo, Partido, Cocción, Inoculación, Fermentación, Congelación, Envasado"
         
         # Respuesta general mejorada
         return "📋 **PROCESO COMPLETO DE TEMPEH:**\n\n" \
-               "1. 🏷️ **Pesado y limpieza** - Selección y limpieza de granos\n" \
-               "2. 💧 **Remojo y fermentación láctica** - Hidratación y ajuste de pH\n" \
-               "3. 🔨 **Partido y separación** - División de granos y remoción de cáscara\n" \
-               "4. 🍲 **Cocción** - Eliminación de antinutrientes\n" \
-               "5. 🧫 **Inoculación** - Aplicación del hongo Rhizopus oligosporus\n" \
-               "6. 🌡️ **Fermentación sólida** - Desarrollo del micelio (48h)\n" \
-               "7. ❄️ **Congelación** - Detención del proceso\n" \
-               "8. 📦 **Envasado al vacío** - Empaquetado final\n\n" \
-               "¿De qué etapa específica necesitás más información?"
+            "1. 🏷️ **Pesado y limpieza** - Selección y limpieza de granos\n" \
+            "2. 💧 **Remojo y fermentación láctica** - Hidratación y ajuste de pH\n" \
+            "3. 🔨 **Partido y separación** - División de granos y remoción de cáscara\n" \
+            "4. 🍲 **Cocción** - Eliminación de antinutrientes\n" \
+            "5. 🧫 **Inoculación** - Aplicación del hongo Rhizopus oligosporus\n" \
+            "6. 🌡️ **Fermentación sólida** - Desarrollo del micelio (48h)\n" \
+            "7. ❄️ **Congelación** - Detención del proceso\n" \
+            "8. 📦 **Envasado al vacío** - Empaquetado final\n\n" \
+            "**💡 Podés consultar:** 'procedimiento fermentación', 'procedimiento temperatura', 'procedimiento ph'"
     
     def _procesar_despedida(self) -> str:
         """Procesar despedidas"""
