@@ -1,0 +1,19 @@
+version: '3.9'
+
+services:
+  mariadb:
+    image: mariadb:latest
+    container_name: micesari-db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: "Matilde*1234"
+      MYSQL_ROOT_HOST: "%"
+      TZ: "America/Argentina/Buenos_Aires"
+    ports:
+      - "3307:3306"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mariadb_data:/var/lib/mysql
+
+volumes:
+  mariadb_data:
