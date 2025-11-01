@@ -15,7 +15,7 @@ import asyncio
 from langchain_utils import generador, ProcesadorIntenciones
 from db_utils import (
     db, obtener_estado_lote_actual, avanzar_etapa_lote, 
-    crear_nuevo_lote, registrar_datos_etapa, obtener_parametros_etapa
+    crear_nuevo_lote, registrar_datos_etapa, obtener_parametros_etapa, obtener_stock_bolsas, reponer_stock_bolsas
 )
 from neo4j_utils import neo4j_db
 
@@ -545,3 +545,117 @@ if __name__ == "__main__":
         reload=True,
         log_level="info"
     )
+
+# AGREGAR ESTOS ENDPOINTS A main.py
+
+@app.get("/inventario/bolsas")
+def obtener_inventario_bolsas():
+    """Obtener información del inventario de bolsas"""
+    try:
+        stock = obtener_stock_bolsas()
+        return {
+            "status": "success",
+            "inventario": stock
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+from pydantic import BaseModel
+
+class ReponerBolsasRequest(BaseModel):
+    cantidad: int
+
+@app.post("/inventario/bolsas/reponer")
+def reponer_bolsas(request: ReponerBolsasRequest):
+    """Reponer bolsas en el inventario - VERSIÓN MÁS TOLERANTE"""
+    cantidad = request.cantidad
+    
+    try:
+        print(f"🎯 ENDPOINT: Intentando reponer {cantidad} bolsas")
+        
+        if cantidad <= 0:
+            raise HTTPException(status_code=400, detail="La cantidad debe ser mayor a 0")
+        
+        from db_utils import reponer_stock_bolsas, obtener_stock_bolsas
+        
+        print(f"🎯 ENDPOINT: Llamando a reponer_stock_bolsas")
+        resultado = reponer_stock_bolsas(cantidad)
+        print(f"🎯 ENDPOINT: Resultado: {resultado}")
+        
+        if resultado:
+            print("🎯 ENDPOINT: Obteniendo nuevo stock...")
+            nuevo_stock = obtener_stock_bolsas()
+            print(f"🎯 ENDPOINT: Nuevo stock: {nuevo_stock}")
+            
+            return {
+                "status": "success",
+                "mensaje": f"✅ Se repusieron {cantidad} bolsas",
+                "nuevo_stock": nuevo_stock
+            }
+        else:
+            # 🆕 EN LUGAR DE ERROR, INTENTAR RECUPERAR
+            print("🎯 ENDPOINT: Falló la reposición, intentando recuperar estado actual...")
+            stock_actual = obtener_stock_bolsas()
+            return {
+                "status": "warning",
+                "mensaje": f"⚠️ No se pudo reponer, pero el stock actual es: {stock_actual['cantidad_actual']} unidades",
+                "nuevo_stock": stock_actual
+            }
+            
+    except Exception as e:
+        print(f"🔴 ENDPOINT ERROR: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+    
+@app.get("/inventario/alertas")
+def obtener_alertas_inventario():
+    """Obtener alertas de inventario bajo"""
+    try:
+        stock_bolsas = obtener_stock_bolsas()
+        
+        alertas = []
+        if stock_bolsas["necesita_reposicion"]:
+            alertas.append({
+                "tipo": "inventario_bolsas",
+                "mensaje": f"⚠️ Stock bajo de bolsas: {stock_bolsas['cantidad_actual']} unidades (mínimo: {stock_bolsas['minimo_stock']})",
+                "severidad": "media"
+            })
+        
+        return {
+            "status": "success",
+            "alertas": alertas,
+            "total_alertas": len(alertas)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+    
+@app.get("/debug/update_test")
+def debug_update_test():
+    """Test para diagnosticar problemas de UPDATE"""
+    try:
+        print("🧪 DEBUG: Iniciando test de UPDATE...")
+        
+        # TEST 1: UPDATE simple
+        query1 = "UPDATE Inventario_Insumos SET Cantidad_Disponible = 999 WHERE ID_Insumo = 1"
+        resultado1 = db.ejecutar_insercion(query1)
+        print(f"🧪 DEBUG: Test 1 - Filas afectadas: {resultado1}")
+        
+        # TEST 2: SELECT para verificar
+        test_select = db.ejecutar_consulta("SELECT Cantidad_Disponible FROM Inventario_Insumos WHERE ID_Insumo = 1")
+        print(f"🧪 DEBUG: Valor actual en BD: {test_select[0]['Cantidad_Disponible'] if test_select else 'ERROR'}")
+        
+        # TEST 3: UPDATE con valor diferente
+        query3 = "UPDATE Inventario_Insumos SET Observaciones = 'Test UPDATE' WHERE ID_Insumo = 1"
+        resultado3 = db.ejecutar_insercion(query3)
+        print(f"🧪 DEBUG: Test 3 - Filas afectadas: {resultado3}")
+        
+        return {
+            "test1_update_result": resultado1,
+            "current_value": test_select[0]['Cantidad_Disponible'] if test_select else "ERROR",
+            "test3_update_result": resultado3
+        }
+        
+    except Exception as e:
+        print(f"❌ DEBUG ERROR: {e}")
+        return {"error": str(e)}

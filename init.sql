@@ -123,7 +123,7 @@ INSERT INTO Etapa_Produccion (Nombre_Etapa, Descripcion) VALUES
 ('Pesado y limpieza', 'Pesado de granos secos y limpieza inicial.'),
 ('Remojo y fermentación láctica', 'Hidratación y ajuste de pH de los granos.'),
 ('Partido y separación de cáscara', 'Separación manual de cotiledones.'),
-('Cocción', 'Hervido para eliminar antinutrientes y ajustar pH.'),
+('Cocción', 'Hervido para eliminar antinutrientes y ajuste de pH.'),
 ('Inoculación', 'Aplicación del hongo Rhizopus Oligosporus.'),
 ('Fermentación sólida', 'Fermentación en bolsas perforadas en incubadora.'),
 ('Congelación', 'Corte de fermentación y conservación en frío.'),
@@ -184,6 +184,8 @@ CREATE TABLE Estado_Lote (
   ID_Etapa_Actual INT,
   Fecha_Inicio_Etapa TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   Completado TINYINT(1) DEFAULT 0,
+  Datos_Pendientes TINYINT(1) DEFAULT 0,
+  Ultimo_Recordatorio TIMESTAMP NULL,
   FOREIGN KEY (ID_Lote) REFERENCES Lote_Produccion(ID_Lote),
   FOREIGN KEY (ID_Etapa_Actual) REFERENCES Etapa_Produccion(ID_Etapa)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -226,7 +228,106 @@ INSERT INTO Parametros_Etapa (ID_Etapa, Parametro, Valor_Optimo, Unidad) VALUES
 (8, 'Presion_Vacio', 'Alta', 'mbar');
 
 -- =========================================================
--- 4️⃣ ÍNDICES PARA OPTIMIZACIÓN
+-- 4️⃣ TABLAS PARA REGISTRO DE DATOS POR ETAPA (NUEVAS Y MEJORADAS)
+-- =========================================================
+
+-- Tabla para solicitar datos pendientes
+CREATE TABLE Datos_Pendientes (
+  ID_Dato_Pendiente INT AUTO_INCREMENT PRIMARY KEY,
+  ID_Lote INT,
+  ID_Etapa INT,
+  Parametro_Solicitado VARCHAR(50) NOT NULL,
+  Unidad VARCHAR(20),
+  Valor_Registrado VARCHAR(100),  -- 🆕 CAMBIADO: DECIMAL(10,2) → VARCHAR(100)
+  Fecha_Solicitud TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  Fecha_Registro TIMESTAMP NULL,
+  Estado ENUM('pendiente','registrado') DEFAULT 'pendiente',
+  FOREIGN KEY (ID_Lote) REFERENCES Lote_Produccion(ID_Lote),
+  FOREIGN KEY (ID_Etapa) REFERENCES Etapa_Produccion(ID_Etapa)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Tabla de parámetros por etapa (expandida y MEJORADA)
+CREATE TABLE Parametros_Etapa_Completo (
+  ID_Parametro_Comp INT AUTO_INCREMENT PRIMARY KEY,
+  ID_Etapa INT,
+  Parametro VARCHAR(50) NOT NULL,
+  Tipo_Dato ENUM('numero','texto','opcion','booleano') DEFAULT 'numero',
+  Valor_Optimo VARCHAR(100),
+  Unidad VARCHAR(20),
+  Descripcion_Amigable VARCHAR(200),
+  Obligatorio TINYINT(1) DEFAULT 1,
+  Orden_Registro INT DEFAULT 1,
+  FOREIGN KEY (ID_Etapa) REFERENCES Etapa_Produccion(ID_Etapa)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Insertar parámetros completos por etapa (VERSIÓN MEJORADA)
+INSERT INTO Parametros_Etapa_Completo (ID_Etapa, Parametro, Tipo_Dato, Valor_Optimo, Unidad, Descripcion_Amigable, Obligatorio, Orden_Registro) VALUES
+-- Etapa 2: Remojo y fermentación láctica
+(2, 'PH_Remojo', 'numero', '4.5-5.0', 'pH', 'Nivel de acidez del agua de remojo', 1, 1),
+(2, 'Tiempo_Remojo', 'numero', '12-18', 'horas', 'Tiempo total de hidratación de los granos', 1, 2),
+(2, 'Temperatura_Ambiente', 'numero', '20-25', '°C', 'Temperatura del ambiente durante el remojo', 0, 3),
+
+-- Etapa 4: Cocción  
+(4, 'PH_PostCoccion', 'numero', '4.5-5.0', 'pH', 'Nivel de acidez después de la cocción', 1, 1),
+(4, 'Tiempo_Coccion', 'numero', '60', 'minutos', 'Duración de la cocción', 1, 2),
+(4, 'Temperatura_Coccion', 'numero', '100', '°C', 'Temperatura alcanzada durante la cocción', 0, 3),
+
+-- Etapa 5: Inoculación
+(5, 'Cantidad_Iniciador', 'numero', '5-10', 'g/kg_soja', 'Cantidad de iniciador por kg de soja', 1, 1),
+(5, 'Homogeneidad_Mezcla', 'opcion', 'Buena,Regular,Mala', 'cualitativo', 'Uniformidad de la mezcla del iniciador', 0, 2),
+
+-- Etapa 6: Fermentación
+(6, 'Temperatura_Fermentacion', 'numero', '27-30', '°C', 'Temperatura durante la fermentación', 1, 1),
+(6, 'Humedad_Ambiente', 'numero', '60-70', '%', 'Humedad relativa del ambiente', 0, 2),
+(6, 'Observaciones_Textura', 'texto', 'Micelio blanco uniforme,Manchas oscuras,Textura irregular', 'texto', 'Observaciones sobre la textura del tempeh', 0, 3),
+
+-- Etapa 7: Congelación
+(7, 'Temperatura_Congelacion', 'numero', '-18 o menor', '°C', 'Temperatura de congelación', 1, 1),
+(7, 'Tiempo_Congelacion', 'numero', '2-4', 'horas', 'Tiempo en congelación', 0, 2),
+(7, 'Cantidad_Stock', 'numero', NULL, 'kg', 'Cantidad de producto terminado (en kg)', 1, 3),
+
+-- Etapa 8: Envasado
+(8, 'Cantidad_Bolsas', 'numero', NULL, 'unidades', 'Número de bolsas utilizadas', 1, 1),
+(8, 'Presion_Vacio', 'opcion', 'Alta,Media,Baja', 'cualitativo', 'Nivel de vacío alcanzado', 0, 2),
+(8, 'Integridad_Sellado', 'opcion', 'Correcto,Con fugas,Deficiente', 'cualitativo', 'Calidad del sellado', 1, 3);
+
+-- =========================================================
+-- 5️⃣ MEJORAS PARA PARÁMETROS CUALITATIVOS
+-- =========================================================
+
+-- Actualizar parámetros cualitativos problemáticos en Parametros_Etapa
+UPDATE Parametros_Etapa 
+SET Valor_Optimo = 'Completa,Incompleta,Deficiente'
+WHERE Parametro = 'Separacion_Cascara' AND ID_Etapa = 3;
+
+UPDATE Parametros_Etapa 
+SET Valor_Optimo = 'Buena,Regular,Mala' 
+WHERE Parametro = 'Humedad_Superficial' AND ID_Etapa = 5;
+
+-- =========================================================
+-- TABLA PARA INVENTARIO DE INSUMOS (AGREGAR AL SCRIPT)
+-- =========================================================
+
+-- Tabla: Inventario_Insumos
+CREATE TABLE Inventario_Insumos (
+  ID_Insumo INT AUTO_INCREMENT PRIMARY KEY,
+  Tipo_Insumo VARCHAR(50) NOT NULL,
+  Cantidad_Disponible INT NOT NULL DEFAULT 0,
+  Unidad VARCHAR(20) NOT NULL,
+  Minimo_Stock INT DEFAULT 10,
+  Ultima_Actualizacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  Observaciones TEXT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Insertar bolsas de vacío por defecto
+INSERT INTO Inventario_Insumos (Tipo_Insumo, Cantidad_Disponible, Unidad, Minimo_Stock, Observaciones) VALUES
+('Bolsas vacío', 100, 'unidades', 20, 'Bolsas gofradas para envasado al vacío de tempeh');
+
+-- Índice para búsquedas rápidas
+CREATE INDEX idx_insumo_tipo ON Inventario_Insumos(Tipo_Insumo);
+
+-- =========================================================
+-- 6️⃣ ÍNDICES PARA OPTIMIZACIÓN
 -- =========================================================
 
 -- Índices para búsquedas rápidas en el chat
@@ -241,29 +342,10 @@ CREATE INDEX idx_parametros_etapa ON Parametros_Etapa(ID_Etapa);
 CREATE INDEX idx_materia_lote ON Materia_Prima(ID_Lote);
 CREATE INDEX idx_stock_lote ON Stock(ID_Lote);
 
--- =========================================================
--- 5️⃣ DATOS INICIALES PARA PRUEBAS
--- =========================================================
-
--- Insertar un lote de prueba
-INSERT INTO Lote_Produccion (Codigo_Lote, Fecha_Inicio, Estado, Observaciones) 
-VALUES ('LOTE_TEST_001', CURDATE(), 'en_proceso', 'Lote de prueba para desarrollo');
-
--- Insertar estado inicial del lote (etapa 1: Pesado)
-INSERT INTO Estado_Lote (ID_Lote, ID_Etapa_Actual, Completado)
-SELECT ID_Lote, 1, 0 
-FROM Lote_Produccion 
-WHERE Codigo_Lote = 'LOTE_TEST_001';
-
--- Insertar controlador por defecto
-INSERT INTO Controlador (Estado, Modo_Operativo) 
-VALUES ('activo', 'comienzo');
-
--- Insertar materia prima de prueba
-INSERT INTO Materia_Prima (Tipo_Legumbre, Peso_Kg, Fecha_Registro, Proveedor, ID_Lote)
-SELECT 'Soja', 100.50, CURDATE(), 'Proveedor Test', ID_Lote
-FROM Lote_Produccion 
-WHERE Codigo_Lote = 'LOTE_TEST_001';
+-- Índices nuevos para datos pendientes
+CREATE INDEX idx_datos_pendientes_lote ON Datos_Pendientes(ID_Lote, Estado);
+CREATE INDEX idx_datos_pendientes_etapa ON Datos_Pendientes(ID_Etapa, Estado);
+CREATE INDEX idx_parametros_completo_etapa ON Parametros_Etapa_Completo(ID_Etapa, Orden_Registro);
 
 -- =========================================================
 -- FIN DEL SCRIPT

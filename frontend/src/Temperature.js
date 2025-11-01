@@ -29,6 +29,151 @@ import {
   Td,
 } from "@chakra-ui/react";
 
+// AGREGAR ESTOS COMPONENTES A Temperature.js
+
+const InventarioBolsas = () => {
+  const [stock, setStock] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const [mostrarReponer, setMostrarReponer] = useState(false);
+  const [cantidadReponer, setCantidadReponer] = useState(50);
+
+  const cargarStock = async () => {
+    try {
+      setCargando(true);
+      const res = await fetch("http://localhost:8000/inventario/bolsas");
+      const data = await res.json();
+      setStock(data.inventario);
+    } catch (err) {
+      console.error("Error cargando stock:", err);
+    } finally {
+      setCargando(false);
+    }
+  };
+
+const reponerBolsas = async () => {
+  try {
+    setCargando(true);
+    const res = await fetch("http://localhost:8000/inventario/bolsas/reponer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cantidad: cantidadReponer })
+    });
+    const data = await res.json();
+    
+    if (data.status === "success") {
+      // 🎯 ACTUALIZAR EL ESTADO INMEDIATAMENTE
+      setStock(data.nuevo_stock);  // ← ESTA LÍNEA ES CLAVE
+      setMostrarReponer(false);
+      setCantidadReponer(50);
+      
+      // 🎯 OPCIONAL: Mostrar notificación de éxito
+      console.log("✅ Bolsas repuestas:", data.mensaje);
+    }
+  } catch (err) {
+    console.error("Error reponiendo bolsas:", err);
+  } finally {
+    setCargando(false);
+  }
+};
+
+  useEffect(() => {
+    cargarStock();
+  }, []);
+
+  if (cargando && !stock) {
+    return (
+      <Card bg="white" p={4} borderRadius="lg" boxShadow="md">
+        <Flex align="center">
+          <Spinner size="sm" mr={3} />
+          <Text>Cargando inventario...</Text>
+        </Flex>
+      </Card>
+    );
+  }
+
+  if (!stock) return null;
+
+  return (
+    <Card 
+      bg={stock.necesita_reposicion ? "orange.50" : "green.50"} 
+      borderLeft="4px" 
+      borderColor={stock.necesita_reposicion ? "orange.400" : "green.400"}
+      p={4}
+      borderRadius="lg"
+      boxShadow="md"
+    >
+      <Flex justify="space-between" align="center" mb={2}>
+        <Box>
+          <Text fontWeight="bold" fontSize="lg">
+            📦 Inventario de Bolsas
+          </Text>
+          <Text fontSize="2xl" fontWeight="bold">
+            {stock.cantidad_actual} <Text as="span" fontSize="sm" color="gray.600">unidades</Text>
+          </Text>
+          <Text fontSize="sm" color="gray.600">
+            Mínimo: {stock.minimo_stock} unidades
+          </Text>
+        </Box>
+        
+        <Badge 
+          colorScheme={stock.necesita_reposicion ? "orange" : "green"} 
+          fontSize="sm"
+          p={1}
+        >
+          {stock.necesita_reposicion ? "⚠️ REPONER" : "✅ OK"}
+        </Badge>
+      </Flex>
+
+      {stock.necesita_reposicion && (
+        <Alert status="warning" borderRadius="md" mb={3} fontSize="sm">
+          <AlertIcon />
+          Stock bajo - Es necesario reponer
+        </Alert>
+      )}
+
+      <Button
+        colorScheme="blue"
+        size="sm"
+        onClick={() => setMostrarReponer(true)}
+        isLoading={cargando}
+      >
+        ➕ Reponer Bolsas
+      </Button>
+
+      {/* MODAL PARA REPONER */}
+      {mostrarReponer && (
+        <Box mt={3} p={3} bg="gray.50" borderRadius="md">
+          <Text fontWeight="bold" mb={2}>Reponer Bolsas</Text>
+          <HStack>
+            <Input
+              type="number"
+              value={cantidadReponer}
+              onChange={(e) => setCantidadReponer(parseInt(e.target.value) || 0)}
+              size="sm"
+              min="1"
+            />
+            <Button
+              colorScheme="green"
+              size="sm"
+              onClick={reponerBolsas}
+              isLoading={cargando}
+            >
+              Confirmar
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setMostrarReponer(false)}
+            >
+              Cancelar
+            </Button>
+          </HStack>
+        </Box>
+      )}
+    </Card>
+  );
+};
+
 const LotesTable = ({ lotes }) => {
   const [expandedEtapa, setExpandedEtapa] = React.useState(null);
 
@@ -426,6 +571,8 @@ const Temperature = () => {
             </Stat>
           </CardBody>
         </Card>
+
+        <InventarioBolsas />
 
         {/* NUEVO: ESTADO DEL PROCESO */}
         <Card bg="yellow.50" borderLeft="4px" borderColor="yellow.400">
