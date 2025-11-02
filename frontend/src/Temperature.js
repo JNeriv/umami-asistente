@@ -50,31 +50,34 @@ const InventarioBolsas = () => {
     }
   };
 
-const reponerBolsas = async () => {
-  try {
-    setCargando(true);
-    const res = await fetch("http://localhost:8000/inventario/bolsas/reponer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cantidad: cantidadReponer })
-    });
-    const data = await res.json();
-    
-    if (data.status === "success") {
-      // 🎯 ACTUALIZAR EL ESTADO INMEDIATAMENTE
-      setStock(data.nuevo_stock);  // ← ESTA LÍNEA ES CLAVE
-      setMostrarReponer(false);
-      setCantidadReponer(50);
-      
-      // 🎯 OPCIONAL: Mostrar notificación de éxito
-      console.log("✅ Bolsas repuestas:", data.mensaje);
+  const reponerBolsas = async () => {
+    try {
+      setCargando(true);
+      const res = await fetch(
+        "http://localhost:8000/inventario/bolsas/reponer",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cantidad: cantidadReponer }),
+        }
+      );
+      const data = await res.json();
+
+      if (data.status === "success") {
+        // 🎯 ACTUALIZAR EL ESTADO INMEDIATAMENTE
+        setStock(data.nuevo_stock); // ← ESTA LÍNEA ES CLAVE
+        setMostrarReponer(false);
+        setCantidadReponer(50);
+
+        // 🎯 OPCIONAL: Mostrar notificación de éxito
+        console.log("✅ Bolsas repuestas:", data.mensaje);
+      }
+    } catch (err) {
+      console.error("Error reponiendo bolsas:", err);
+    } finally {
+      setCargando(false);
     }
-  } catch (err) {
-    console.error("Error reponiendo bolsas:", err);
-  } finally {
-    setCargando(false);
-  }
-};
+  };
 
   useEffect(() => {
     cargarStock();
@@ -94,9 +97,9 @@ const reponerBolsas = async () => {
   if (!stock) return null;
 
   return (
-    <Card 
-      bg={stock.necesita_reposicion ? "orange.50" : "green.50"} 
-      borderLeft="4px" 
+    <Card
+      bg={stock.necesita_reposicion ? "orange.50" : "green.50"}
+      borderLeft="4px"
       borderColor={stock.necesita_reposicion ? "orange.400" : "green.400"}
       p={4}
       borderRadius="lg"
@@ -108,15 +111,18 @@ const reponerBolsas = async () => {
             📦 Inventario de Bolsas
           </Text>
           <Text fontSize="2xl" fontWeight="bold">
-            {stock.cantidad_actual} <Text as="span" fontSize="sm" color="gray.600">unidades</Text>
+            {stock.cantidad_actual}{" "}
+            <Text as="span" fontSize="sm" color="gray.600">
+              unidades
+            </Text>
           </Text>
           <Text fontSize="sm" color="gray.600">
             Mínimo: {stock.minimo_stock} unidades
           </Text>
         </Box>
-        
-        <Badge 
-          colorScheme={stock.necesita_reposicion ? "orange" : "green"} 
+
+        <Badge
+          colorScheme={stock.necesita_reposicion ? "orange" : "green"}
           fontSize="sm"
           p={1}
         >
@@ -143,12 +149,16 @@ const reponerBolsas = async () => {
       {/* MODAL PARA REPONER */}
       {mostrarReponer && (
         <Box mt={3} p={3} bg="gray.50" borderRadius="md">
-          <Text fontWeight="bold" mb={2}>Reponer Bolsas</Text>
+          <Text fontWeight="bold" mb={2}>
+            Reponer Bolsas
+          </Text>
           <HStack>
             <Input
               type="number"
               value={cantidadReponer}
-              onChange={(e) => setCantidadReponer(parseInt(e.target.value) || 0)}
+              onChange={(e) =>
+                setCantidadReponer(parseInt(e.target.value) || 0)
+              }
               size="sm"
               min="1"
             />
@@ -430,34 +440,48 @@ const Temperature = () => {
     const userMsg = { sender: "user", text: query, timestamp: new Date() };
     setChatLog((prev) => [...prev, userMsg]);
     setCargando(true);
-    console.log("🟡 Enviando mensaje:", query); // ← Agregá esto
+
+    // 🆕 DETECTAR CONSULTA AVANZADA
+    const esConsultaAvanzada =
+      query.toLowerCase().startsWith("/avanzada") ||
+      query.toLowerCase().includes("consulta avanzada");
 
     try {
-      const res = await fetch("http://localhost:8000/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: query }),
-      });
+      let endpoint = "http://localhost:8000/chat";
+      let body = { message: query };
 
-      console.log("🟢 Respuesta HTTP recibida, status:", res.status); // ← Y esto
-
-      if (!res.ok) {
-        throw new Error(`HTTP error! status: ${res.status}`);
+      if (esConsultaAvanzada) {
+        endpoint = "http://localhost:8000/consulta_avanzada";
+        // Limpiar el comando del mensaje
+        body.message = query
+          .replace("/avanzada", "")
+          .replace("consulta avanzada", "")
+          .trim();
       }
 
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+
       const data = await res.json();
-      console.log("📦 Datos recibidos:", data); // ← Y esto
 
       const botMsg = {
         sender: "bot",
-        text: data.response,
+        text: esConsultaAvanzada
+          ? `🧠 **CONSULTA AVANZADA** (Mistral + Neo4j)\n\n${data.response}`
+          : data.response,
         intencion: data.intencion_detectada,
         timestamp: new Date(),
+        esAvanzada: esConsultaAvanzada, // 🆕 Para estilos diferentes
       };
 
       setChatLog((prev) => [...prev, botMsg]);
 
-      // ACTUALIZAR TABLA DESPUÉS DE CIERTAS ACCIONES
+      // Actualizar tabla después de ciertas acciones
       if (
         data.intencion_detectada === "nuevo_lote" ||
         data.intencion_detectada === "avanzar_etapa" ||
@@ -467,7 +491,7 @@ const Temperature = () => {
         cargarLotes();
       }
     } catch (err) {
-      console.error("🔴 Error completo:", err); // ← Mejor logging de error
+      console.error("🔴 Error completo:", err);
       const botMsg = {
         sender: "bot",
         text: "❌ Error conectando con el backend. Verificá que esté ejecutándose.",
@@ -475,7 +499,6 @@ const Temperature = () => {
       };
       setChatLog((prev) => [...prev, botMsg]);
     } finally {
-      console.log("🔵 Finalizando carga"); // ← Para ver si llega aquí
       setCargando(false);
       setQuery("");
     }
@@ -612,7 +635,8 @@ const Temperature = () => {
 
         <Text fontSize="sm" color="gray.600" mb={4}>
           Podés: • 🆕 Crear nuevo lote • 🔄 Avanzar etapas • 🔧 Consultar
-          problemas • 📖 Pedir procedimientos
+          problemas • 📖 Pedir procedimientos • 🧠{" "}
+          <strong>Consulta avanzada con IA</strong>
         </Text>
 
         {/* HISTORIAL DE CHAT */}
@@ -640,16 +664,32 @@ const Temperature = () => {
                 maxW="80%"
               >
                 <Box
-                  bg={msg.sender === "user" ? "blue.500" : "gray.200"}
-                  color={msg.sender === "user" ? "white" : "gray.800"}
+                  bg={
+                    msg.sender === "user"
+                      ? "blue.500"
+                      : msg.esAvanzada
+                      ? "purple.100"
+                      : "gray.200"
+                  } // 🆕 Color diferente para avanzadas
+                  color={
+                    msg.sender === "user"
+                      ? "white"
+                      : msg.esAvanzada
+                      ? "purple.800"
+                      : "gray.800"
+                  } // 🆕 Texto diferente
                   p={3}
                   borderRadius="lg"
                   boxShadow="sm"
+                  borderLeft={msg.esAvanzada ? "4px solid" : "none"} // 🆕 Borde destacado
+                  borderColor={msg.esAvanzada ? "purple.400" : "transparent"}
                 >
                   <Text whiteSpace="pre-line">{msg.text}</Text>
                   <Text fontSize="xs" opacity={0.7} mt={1}>
                     {msg.timestamp?.toLocaleTimeString() || ""}
                     {msg.intencion && ` • ${msg.intencion}`}
+                    {msg.esAvanzada && " • 🧠 Mistral"}{" "}
+                    {/* 🆕 Indicador de modelo */}
                   </Text>
                 </Box>
               </Box>
@@ -658,10 +698,20 @@ const Temperature = () => {
 
           {cargando && (
             <Box alignSelf="flex-start" maxW="80%">
-              <Box bg="gray.200" p={3} borderRadius="lg">
+              <Box
+                bg="purple.100"
+                p={3}
+                borderRadius="lg"
+                borderLeft="4px solid"
+                borderColor="purple.400"
+              >
                 <Flex align="center">
-                  <Spinner size="sm" mr={2} />
-                  <Text>Procesando...</Text>
+                  <Spinner size="sm" mr={2} color="purple.500" />
+                  <Text color="purple.800">
+                    {query.toLowerCase().includes("avanzada")
+                      ? "🧠 Consultando Mistral + Neo4j..."
+                      : "Procesando..."}
+                  </Text>
                 </Flex>
               </Box>
             </Box>
@@ -714,6 +764,22 @@ const Temperature = () => {
             onClick={() => setQuery("Cómo hago la fermentación")}
           >
             📖 Procedimiento
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            colorScheme="purple"
+            onClick={() => {
+              if (query.trim()) {
+                setQuery("/avanzada " + query);
+                handleSend();
+              } else {
+                setQuery("/avanzada ");
+                // No llamar a handleSend() aquí, dejar que el usuario complete
+              }
+            }}
+          >
+            🧠 Consulta Avanzada
           </Button>
         </HStack>
       </Box>

@@ -659,3 +659,16 @@ def debug_update_test():
     except Exception as e:
         print(f"❌ DEBUG ERROR: {e}")
         return {"error": str(e)}
+
+@app.post("/consulta_avanzada")
+def consulta_avanzada(request: ChatRequest):
+    """Endpoint para consultas complejas con Mistral + Neo4j"""
+    try:
+        respuesta = neo4j_db.responder_pregunta_compleja(request.message)
+        return {
+            "response": respuesta,
+            "tipo": "consulta_avanzada",
+            "modelo": "Mistral + Neo4j"
+        }
+    except Exception as e:
+        return {"response": f"Error: {str(e)}", "tipo": "error"}

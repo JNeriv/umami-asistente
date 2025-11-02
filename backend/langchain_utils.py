@@ -290,14 +290,13 @@ class ProcesadorIntenciones:
         # Resto de la detección normal...
         return self.detectar_intencion(mensaje)
 
-# REEMPLAZAR LA CLASE GeneradorRespuestas COMPLETA:
-
 class GeneradorRespuestas:
     """Generador de respuestas MEJORADO con manejo de múltiples lotes"""
     
     def __init__(self):
         self.procesador = ProcesadorIntenciones()
-        self.contexto_conversacion = {}  # Para mantener contexto
+        self.contexto_conversacion = {}
+        self.contexto_activo_por_lote = {}  # {id_lote: contexto}
     
     def _extraer_valor_numerico(self, mensaje: str) -> Optional[float]:
         """Extraer valor numérico de forma robusta"""
@@ -328,15 +327,20 @@ class GeneradorRespuestas:
 
     def generar_respuesta(self, mensaje: str) -> str:
         """Generar respuesta MEJORADA con contexto"""
+        coincidencia_lote = re.search(r"lote\s*(\d+)", mensaje.lower())
+        if coincidencia_lote:
+            id_lote = f"LOTE{int(coincidencia_lote.group(1)):03d}"
+            self.contexto_conversacion['id_lote'] = id_lote
+            print(f"📦 Contexto actualizado -> {id_lote}")
         
         # 🆕 PRIMERO VERIFICAR SI ESTAMOS ESPERANDO UN DATO
         if self.contexto_conversacion.get('esperando_dato'):
-            # Si estábamos esperando un dato, PROCESAR COMO REGISTRO
             intencion = {
-                "intencion": "registrar_dato", 
+                "intencion": "registrar_dato",
                 "detalles": {"texto": mensaje}
             }
-            print(f"🎯 DETECTADO: Respuesta a parámetro pendiente -> {intencion['intencion']}")
+            # 🚨 NO LIMPIAR EL CONTEXTO AQUÍ - lo hará _procesar_registro_dato
+            print("🎯 DETECTADO: Respuesta a parámetro pendiente")
         else:
             # Detección normal
             intencion = self.procesador.detectar_intencion(mensaje)
@@ -371,7 +375,7 @@ class GeneradorRespuestas:
                 return f"📝 **Todavía necesito que registres:** {parametro_pendiente}\n\n💡 **Por favor, ingresá el valor numérico:**"
             
             return self._procesar_consulta_general(mensaje)
-        
+            
     def _procesar_saludo(self, detalles: Dict) -> str:
         """Procesar saludos de forma más natural"""
         if detalles.get("tipo") == "simple":

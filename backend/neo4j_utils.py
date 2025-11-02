@@ -2,6 +2,8 @@ from neo4j import GraphDatabase
 import os
 from typing import Dict, List, Any, Optional
 import contextlib
+import subprocess
+import re
 
 # --- CONFIGURACIÓN NEO4J ---
 NEO4J_CONFIG = {
@@ -20,6 +22,7 @@ class Neo4jManager:
             max_connection_lifetime=NEO4J_CONFIG["max_connection_lifetime"],
             max_connection_pool_size=NEO4J_CONFIG["max_connection_pool_size"]
         )
+        self.mistral_process = None
     
     def close(self):
         if self.driver:
@@ -32,7 +35,40 @@ class Neo4jManager:
             yield session
         finally:
             session.close()
-    
+
+    def consultar_mistral_rapido(self, prompt: str) -> str:
+        """Versión más rápida manteniendo el proceso abierto"""
+        try:
+            if self.mistral_process is None:
+                # Iniciar proceso una sola vez
+                self.mistral_process = subprocess.Popen(
+                    ["ollama", "run", "mistral"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1 
+                )
+            
+            # Enviar prompt
+            self.mistral_process.stdin.write(prompt + "\n")
+            self.mistral_process.stdin.flush()
+            
+            # Leer respuesta
+            respuesta = ""
+            while True:
+                linea = self.mistral_process.stdout.readline()
+                if not linea or linea.strip() == "":
+                    break
+                respuesta += linea
+            
+            return respuesta.strip()
+            
+        except Exception as e:
+            print(f"❌ Error consultando Mistral: {e}")
+            return "Error temporal con el asistente IA"
+
     def ejecutar_consulta(self, query: str, params: Dict = None) -> List[Dict]:
         with self._get_session() as session:
             result = session.run(query, params or {})
@@ -84,7 +120,80 @@ class Neo4jManager:
         except Exception as e:
             print(f"⚠️ Error en Neo4j para etapa '{nombre_etapa}': {e}")
             return self._conocimiento_por_defecto(nombre_etapa)
+
+    def consultar_mistral(self, prompt: str) -> str:
+        """Consultar modelo Mistral via Ollama"""
+        try:
+            process = subprocess.Popen(
+                ["ollama", "run", "mistral"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8"
+            )
+            
+            stdout, stderr = process.communicate(input=prompt + "\n")
+            
+            if process.returncode != 0:
+                print(f"Error en Ollama: {stderr}")
+                return f"Error al consultar el modelo: {stderr}"
+                
+            return stdout.strip()
+            
+        except Exception as e:
+            print(f"❌ Error consultando Mistral: {e}")
+            return "No pude contactar al asistente de IA en este momento."
     
+    def responder_pregunta_compleja(self, pregunta: str) -> str:
+        """Integración completa Neo4j + Mistral como en tu informe"""
+        # 1. Buscar en Neo4j
+        contexto = self._obtener_contexto_neo4j(pregunta)
+        
+        # 2. Construir prompt
+        prompt = f"""Eres un especialista en producción de tempeh del sistema UMAMI.
+
+INFORMACIÓN DEL SISTEMA:
+{contexto}
+
+PREGUNTA: {pregunta}
+
+RESPONDE de manera técnica y práctica:"""
+        
+        # 3. Consultar Mistral
+        return self.consultar_mistral(prompt)
+    
+    def _obtener_contexto_neo4j(self, pregunta: str) -> str:
+        """Obtener contexto relevante de Neo4j"""
+        busqueda_limpia = re.sub(r'[^\w\s]', '', pregunta).strip().lower()
+        contexto = "INFORMACIÓN RELEVANTE:\n"
+        
+        # Buscar desviaciones relacionadas (como en tu informe)
+        query = """
+        MATCH (d:Desviacion)
+        WHERE toLower(d.descripcion) CONTAINS toLower($busqueda)
+        RETURN d.descripcion AS descripcion, d.id_desviacion AS id,
+               d.severidad AS severidad, d.clasificacion AS clasificacion
+        LIMIT 3
+        """
+        resultados = self.ejecutar_consulta(query, {"busqueda": busqueda_limpia})
+        
+        if resultados:
+            contexto += "DESVIACIONES ENCONTRADAS:\n"
+            for r in resultados:
+                contexto += f"- {r['descripcion']} (Severidad: {r['severidad']})\n"
+                
+                # Buscar causas
+                causas = self.ejecutar_consulta("""
+                MATCH (d:Desviacion {id_desviacion: $id})-[:SE_SOLUCIONA_CON]->(c:CausaPosible)
+                RETURN c.descripcion AS causa
+                """, {"id": r['id']})
+                
+                if causas:
+                    contexto += "  Causas: " + ", ".join([c['causa'] for c in causas]) + "\n"
+        
+        return contexto if resultados else "No se encontró información específica en la base de datos."    
+
     def _normalizar_nombre_etapa(self, nombre_etapa: str) -> str:
         """Normalizar nombres de etapas para coincidir con la base de datos"""
         mapeo_nombres = {
